@@ -11,3 +11,5 @@
 - [BikeESP](https://github.com/Dmitra/BikeESP): MIT; external GPS and display, not included.
 
 GPS2IP's [App Store description](https://apps.apple.com/us/app/gps-2-ip/id408625926) documents UDP NMEA transmission. An iOS app is not bundled. Browser geolocation generally requires a secure context; the local HTTP portal is used only for importing routes, not GPS. BLE requires a compatible companion and was not selected for this prototype.
+
+Road geometry is © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL. The regional overview uses vector tiles © [OpenMapTiles](https://openmaptiles.org/), served by [OpenFreeMap](https://openfreemap.org/). Map extracts are not included in this repository.

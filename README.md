@@ -6,7 +6,7 @@ StickRide is an experimental open-source breadcrumb cycling computer for the M5S
 
 - Local route import from GPX tracks (`trkpt`) or routes (`rtept`), including Ride with GPS GPX exports; browser-side XML parsing, coordinate validation and a 1,000-point limit.
 - Persistent route in onboard flash, with a fictional bundled sample and an independent, clearly marked simulation.
-- Breadcrumb map with position marker, following viewport and overview; nearest-segment progress, remaining distance and off-route indication.
+- Offline vector roads, route and position marker, with four zoom levels; nearest-segment progress, remaining distance and off-route indication.
 - Speed and live position from NMEA RMC/GGA sent over UDP by a compatible phone app; stale fixes are hidden after five seconds.
 - A per-device Wi-Fi password saved on the device for automatic phone reconnection. No internet connection is required for operation.
 
@@ -26,9 +26,9 @@ Replace COM5 with the detected port. On Windows `python -m platformio` can repla
 
 ## Use
 
-The screen starts in live GPS mode with navigation stopped. With a recent phone fix it shows the actual position; without a fix it shows the route start in gray and says `GPS WAIT`. Short-press the blue front button (A) to cycle the following map, metrics, connection details and full-route overview. Hold A for one second to start or stop navigation. In live mode the yellow marker follows the phone's measured GPS position, and route progress is calculated from that position. It is not advanced artificially. The side application button (B) switches between live mode and an independently labeled **SIMULATION** fallback; do not confuse it with the separate power/reset button. In simulation, the marker advances at a fixed synthetic speed only after navigation starts.
+The screen starts in live GPS mode with navigation stopped. With a recent phone fix it shows the actual position; without a fix it shows the route start in gray and says `GPS WAIT`. Short-press the blue front button (A) to cycle four zoom levels: approximately 1,200, 600, 300 and 150 metres across. Double-press A to cycle the map, metrics, connection details and route overview. Hold A to start or stop navigation; starting selects the 300-metre view. The position marker follows the phone's measured GPS position, and route progress is calculated from that position. The side application button (B) also changes pages; holding B switches between live mode and the labeled **SIMULATION** fallback. Do not confuse it with the separate power/reset button. In simulation, the marker advances at a fixed synthetic speed only after navigation starts.
 
-The map is north-up and has no background roads. Once navigation starts, the metrics page reports speed, remaining distance, percent and whether the closest route segment is more than 50 m away. The device is an experimental breadcrumb display; it does not provide road-level directions.
+The map is north-up. An installed offline road extract appears underneath the route. Once navigation starts, the metrics page reports speed, remaining distance, percent and whether the closest route segment is more than 50 m away. The device is an experimental breadcrumb display; it does not provide road-level directions.
 
 For a route import, cycle to the connection page, join Wi-Fi **StickRide** using the displayed password, open `http://192.168.4.1/`, select a GPX file and choose Import route. The browser validates XML and sends coordinates to the board; the device validates them again and saves the route. A new route survives restart when flash storage is available. The browser evenly samples files with more than 1,000 points; exported GPX with very large point counts should be reviewed or simplified before import. Malformed and unsupported files are rejected. The web portal works locally and does not upload a route to a remote server.
 
@@ -36,9 +36,17 @@ For iPhone GPS, connect the iPhone to the StickRide Wi-Fi network and configure 
 
 The access point uses WPA with a device-generated password retained across reboots, but HTTP and UDP are unencrypted inside the local network; anyone connected can replace the route or spoof GPS. Use in trusted surroundings. No personal routes or GPS data are included in this repository. Importing stores the selected route on device flash until replaced.
 
+In the development session, GPS2IP Lite imposed a four-minute trial limit. Longer rides require a compatible sender without that limit. External GPS hardware is not yet supported by this firmware.
+
 ## Architecture and limitations
 
-See [architecture](docs/architecture.md) and [research and attribution](docs/research.md). Navigation uses a planar approximation appropriate to short local routes. It has no basemap, routing, turn cues, elevation, battery gauge, ride recording or sensor support. Track segments are joined in order. Crossings and parallel roads can cause progress to jump, off-route is distance-only, and simulation loops. It does not handle routes crossing the antimeridian or near the poles correctly. A Wi-Fi disconnect, stale GPS, app suspension or poor satellite reception stops live updates. Fix freshness is measured from receipt, so old fixes buffered by a sender can appear current. Use a separate trusted navigation method and obey local traffic rules.
+See [architecture](docs/architecture.md) and [research and attribution](docs/research.md). Offline road detail depends on the installed extract. The development board has detailed roads only near the test route and a heavily simplified Shenzhen/Hong Kong main-road overview, not a complete city street map. Navigation uses a planar approximation appropriate to short local routes. It has no on-device route planning, turn cues, street labels, elevation, battery gauge, ride recording or sensor support. Track segments are joined in order. Crossings and parallel roads can cause progress to jump, off-route is distance-only, and simulation loops. It does not handle routes crossing the antimeridian or near the poles correctly. A Wi-Fi disconnect, stale GPS, app suspension or poor satellite reception stops live updates. Fix freshness is measured from receipt, so old fixes buffered by a sender can appear current. Use a separate trusted navigation method and obey local traffic rules.
+
+## Offline road maps
+
+The device stores one local road extract. The portal accepts `.srmap` files up to 100 KB. Larger maps (up to 500 KB and 12,000 vertices) can be streamed over USB using `python tools/upload_map.py COM5 roads.srmap`; install `pyserial` first and select the correct port. A validated map replaces the previous map.
+
+To prepare a map, obtain OpenStreetMap highway ways as Overpass JSON with `out geom`, then run `python tools/osm_to_map.py input.json roads.srmap`. `tools/build_regional_map.py` can add a deliberately sparse Shenzhen/Hong Kong main-road overview to a detailed extract; it requires `requests`, `shapely` and `mapbox-vector-tile`. The regional overview uses low-zoom OpenFreeMap tiles, omits short segments, and is not a complete street map. Map data © OpenStreetMap contributors (ODbL); regional tiles © OpenMapTiles, served by OpenFreeMap. Follow their attribution and distribution terms.
 
 ## Verification
 

@@ -1,5 +1,6 @@
 #include "Navigation.h"
 #include "Portal.h"
+#include "RoadMap.h"
 #include "Screen.h"
 #include <LittleFS.h>
 #include <M5Unified.h>
@@ -18,12 +19,13 @@ const GeoPoint sample[] = {{51.50000, -0.12000}, {51.50060, -0.11960}, {51.50100
 WebServer server(80);
 WiFiUDP udp;
 TinyGPSPlus gps;
+RoadMap roadMap;
 bool canvasReady = false;
 bool apReady = false;
 bool simulation = false, fsReady = false;
 bool navigationStarted = false;
-bool frontHeld = false;
 int page = 0;
+int zoom = 1;
 unsigned long lastDraw = 0, simStart = 0;
 char password[12];
 
@@ -157,15 +159,21 @@ void draw() {
                     pos,
                     navigate(route, count, pos),
                     page,
+                    zoom,
                     password,
                     speedValid,
-                    speedValid ? gps.speed.kmph() : 0};
+                    speedValid ? gps.speed.kmph() : 0,
+                    roadMap.vertices(),
+                    roadMap.count(),
+                    roadMap.covers(pos.lat, pos.lon),
+                    roadMap.coversRegional(pos.lat, pos.lon)};
   renderScreen(state);
 }
 void setup() {
   auto cfg = M5.config();
   M5.begin(cfg);
-  M5.BtnA.setHoldThresh(1000);
+  M5.BtnA.setHoldThresh(500);
+  M5.BtnB.setHoldThresh(500);
   Serial.begin(115200);
   canvasReady = beginScreen();
   delay(500);
@@ -193,11 +201,27 @@ void setup() {
     if (!LittleFS.exists("/route.csv") && LittleFS.exists("/route.bak"))
       LittleFS.rename("/route.bak", "/route.csv");
     loadRoute();
+    if (!LittleFS.exists("/roads.txt") && LittleFS.exists("/roads.bak"))
+      LittleFS.rename("/roads.bak", "/roads.txt");
+    roadMap.load();
   }
   apReady = WiFi.softAP("StickRide", password);
   udp.begin(10110);
   server.on("/", HTTP_GET, [] { server.send_P(200, "text/html", PORTAL); });
   server.on("/route", HTTP_POST, uploadRoute);
+  server.on("/map", HTTP_POST, [] {
+    if (!fsReady) {
+      server.send(503, "text/plain", "Storage unavailable");
+      return;
+    }
+    String error;
+    if (!roadMap.save(server.arg("plain"), error)) {
+      server.send(400, "text/plain", error);
+      return;
+    }
+    server.send(200, "text/plain", "Map saved: " + String(roadMap.count()) + " vertices.");
+    Serial.printf("MAP vertices=%u\n", (unsigned)roadMap.count());
+  });
   server.begin();
   simStart = millis();
   Serial.printf("READY board=%d display=%dx%d ap=%d fs=%d ip=%s pass=%s points=%u\n",
@@ -209,13 +233,37 @@ void loop() {
   M5.update();
   if (Serial.available()) {
     char c = Serial.read();
+    if (c == 'M') {
+      uint32_t size = 0;
+      if (Serial.readBytes(reinterpret_cast<char *>(&size), sizeof(size)) == sizeof(size) &&
+          size <= 500000) {
+        File file = LittleFS.open("/roads.tmp", "w");
+        uint8_t buffer[256];
+        uint32_t remaining = size;
+        Serial.println("MAP_READY");
+        while (file && remaining) {
+          size_t want = min(static_cast<uint32_t>(sizeof(buffer)), remaining);
+          size_t got = Serial.readBytes(reinterpret_cast<char *>(buffer), want);
+          if (!got || file.write(buffer, got) != got)
+            break;
+          remaining -= got;
+          Serial.write('K');
+        }
+        file.close();
+        String error;
+        if (!remaining && roadMap.installStaged(error))
+          Serial.printf("MAP_OK %u\n", (unsigned)roadMap.count());
+        else
+          Serial.printf("MAP_FAIL %s\n", error.c_str());
+      }
+    }
     if (c == '?')
-      Serial.printf(
-          "STATUS ap=%d fs=%d psram=%u sprite=%d points=%u mode=%s nav=%d gps=%d ip=%s pass=%s\n",
-          apReady, fsReady, ESP.getPsramSize(), canvasReady, (unsigned)count,
-          simulation ? "SIM" : "LIVE", navigationStarted,
-          gps.location.isValid() && gps.location.age() < 5000, WiFi.softAPIP().toString().c_str(),
-          password);
+      Serial.printf("STATUS ap=%d fs=%d psram=%u sprite=%d points=%u roads=%u mode=%s nav=%d "
+                    "gps=%d ip=%s pass=%s\n",
+                    apReady, fsReady, ESP.getPsramSize(), canvasReady, (unsigned)count,
+                    (unsigned)roadMap.count(), simulation ? "SIM" : "LIVE", navigationStarted,
+                    gps.location.isValid() && gps.location.age() < 5000,
+                    WiFi.softAPIP().toString().c_str(), password);
   }
   server.handleClient();
   int n = udp.parsePacket();
@@ -226,25 +274,35 @@ void loop() {
       Serial.println("GPS valid update");
   }
   if (M5.BtnA.wasHold()) {
-    frontHeld = true;
     navigationStarted = !navigationStarted;
+    if (navigationStarted) {
+      zoom = 2;
+      page = 0;
+    }
     simStart = millis();
     Serial.printf("NAV %s (front hold)\n", navigationStarted ? "STARTED" : "STOPPED");
     lastDraw = 0;
   }
-  if (M5.BtnA.wasReleased()) {
-    if (!frontHeld) {
-      page = (page + 1) % 4;
-      Serial.printf("PAGE %d\n", page);
-      lastDraw = 0;
-    }
-    frontHeld = false;
+  if (M5.BtnA.wasDoubleClicked()) {
+    page = (page + 1) % 4;
+    Serial.printf("PAGE %d (front double)\n", page);
+    lastDraw = 0;
+  } else if (M5.BtnA.wasSingleClicked()) {
+    page = 0;
+    zoom = (zoom + 1) % 4;
+    Serial.printf("ZOOM %d\n", zoom + 1);
+    lastDraw = 0;
   }
-  if (M5.BtnB.wasPressed()) {
+  if (M5.BtnB.wasSingleClicked()) {
+    page = (page + 1) % 4;
+    Serial.printf("PAGE %d (side)\n", page);
+    lastDraw = 0;
+  }
+  if (M5.BtnB.wasHold()) {
     simulation = !simulation;
     navigationStarted = false;
     simStart = millis();
-    Serial.printf("MODE %s (side)\n", simulation ? "SIMULATION" : "LIVE");
+    Serial.printf("MODE %s (side hold)\n", simulation ? "SIMULATION" : "LIVE");
     lastDraw = 0;
   }
   if (canvasReady && millis() - lastDraw > 500) {
