@@ -1,0 +1,56 @@
+# StickRide
+
+StickRide is an experimental open-source breadcrumb cycling computer for the M5Stack StickS3. It is intended to explore useful, self-hosted route following on compact hardware without an SD card, a GPS module, a cloud account or paid mapping API. It is a prototype, not a certified navigation or safety device.
+
+## Features
+
+- Local route import from GPX tracks (`trkpt`) or routes (`rtept`), including Ride with GPS GPX exports; browser-side XML parsing, coordinate validation and a 1,000-point limit.
+- Persistent route in onboard flash, with a fictional bundled sample and an independent, clearly marked simulation.
+- Breadcrumb map with position marker, following viewport and overview; nearest-segment progress, remaining distance and off-route indication.
+- Speed and live position from NMEA RMC/GGA sent over UDP by a compatible phone app; stale fixes are hidden after five seconds.
+- Rotating per-boot Wi-Fi password. No internet connection is required for operation.
+
+## Hardware and setup
+
+An M5Stack StickS3, USB-C data cable and a computer with PlatformIO are required. The board has a 135 × 240 screen, ESP32-S3, 8 MB flash and 8 MB PSRAM. An iPhone and compatible NMEA streaming app are optional for live GPS. A USB power source or charged internal battery is required.
+
+Install PlatformIO Core, then from the project directory run:
+
+```sh
+pio run
+pio run -t upload --upload-port COM5
+pio device monitor --port COM5 --baud 115200
+```
+
+Replace COM5 with the detected port. On Windows `python -m platformio` can replace `pio`. Uploading replaces existing firmware. On first initialization, an unmountable filesystem partition is formatted; preserve any needed board data before installation. Once initialized, a mount failure is reported rather than automatically formatting again. If automatic upload fails, follow the [manufacturer's download-mode instructions](https://docs.m5stack.com/en/core/StickS3). Do not erase the entire flash unless necessary.
+
+## Use
+
+The screen starts in **SIMULATION** using a fictional sample or the last saved route. Short-press the blue front button (A) to cycle the following map, metrics, connection details and full-route overview. Hold it for one second to toggle simulation and live GPS. The side application button (B) also toggles modes; do not confuse it with the separate power/reset button. Simulation advances a marker at a fixed synthetic speed; it is not a GPS fix. The map is north-up and has no background roads. The metrics page reports remaining distance, percent and whether the closest route segment is more than 50 m away.
+
+For a route import, cycle to the connection page, join Wi-Fi **StickRide** using the displayed password, open `http://192.168.4.1/`, select a GPX file and choose Import route. The browser validates XML and sends coordinates to the board; the device validates them again and saves the route. A new route survives restart when flash storage is available. The browser evenly samples files with more than 1,000 points; exported GPX with very large point counts should be reviewed or simplified before import. Malformed and unsupported files are rejected. The web portal works locally and does not upload a route to a remote server.
+
+For iPhone GPS, connect the iPhone to the StickRide Wi-Fi network and configure an NMEA streaming app such as GPS2IP Lite to **UDP client** (UDP push) to `192.168.4.1`, port `10110`, sending RMC and/or GGA. Grant location access as required by the app and switch the device to live mode with B. In GPS2IP Lite, choose Connection Method → UDP client, set its destination IP and port, enable RMC or GGA, and enable the app. Grant location and local-network access. The phone may warn that the access point has no internet. GPS2IP's precise interface and background behavior depend on its version and iOS settings. A valid recent fix is needed; the UI displays GPS WAIT/STALE otherwise. A speed value is shown when an RMC speed is available. A connected iPhone running GPS2IP Lite has sent valid updates to the board; field reliability and background operation remain untested.
+
+The access point uses WPA with a fresh password each boot, but HTTP and UDP are unencrypted inside the local network; anyone connected can replace the route or spoof GPS. Use in trusted surroundings. No personal routes or GPS data are included in this repository. Importing stores the selected route on device flash until replaced.
+
+## Architecture and limitations
+
+See [architecture](docs/architecture.md) and [research and attribution](docs/research.md). Navigation uses a planar approximation appropriate to short local routes. It has no basemap, routing, turn cues, elevation, battery gauge, ride recording or sensor support. Track segments are joined in order. Crossings and parallel roads can cause progress to jump, off-route is distance-only, and simulation loops. It does not handle routes crossing the antimeridian or near the poles correctly. A Wi-Fi disconnect, stale GPS, app suspension or poor satellite reception stops live updates. Fix freshness is measured from receipt, so old fixes buffered by a sender can appear current. Use a separate trusted navigation method and obey local traffic rules.
+
+## Verification
+
+See [validation](docs/validation.md) for actual build, device, and test results. The presence of a feature in source does not imply it has been tested on hardware.
+
+## Roadmap
+
+Improve geometry simplification and multi-segment handling; prevent progress jumps at crossings; add route-management controls, battery status, robust GPS diagnostics, optional maneuver hints, and broader real-world testing.
+
+## License
+
+MIT for StickRide source; third-party dependencies retain their own licenses, including LGPL-2.1-or-later for TinyGPSPlus. See [attribution](docs/research.md).
+
+
+## Tests
+
+Host geometry checks: `g++ -std=c++17 -Iinclude src/Navigation.cpp test/navigation_test.cpp -o nav-test && ./nav-test`. Browser import checks: install Python Playwright and a Chromium browser, set `STICKRIDE_BROWSER` to a browser executable if needed, then run `python test/portal_test.py`. The browser tests mock the network endpoint; physical-device upload tests are listed separately in validation.

@@ -1,0 +1,13 @@
+name: Build and test
+on: [push, pull_request]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install platformio==6.2.0
+      - run: g++ -std=c++17 -Iinclude src/Navigation.cpp test/navigation_test.cpp -o /tmp/nav-test && /tmp/nav-test
+      - run: pio run
